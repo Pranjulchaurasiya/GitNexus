@@ -297,9 +297,10 @@ export interface TypeImportAttribution {
 export interface DeclaredSourceDirectory {
   readonly directoryName: string;
   ownerFile(directory: string): string | undefined;
-  /** Each group lists the alternative file spellings of a single declaration. */
+  /** Each group lists the alternative file spellings of a single declaration.
+   * `source` is the owner file's text, or undefined when it cannot be read. */
   fileCandidates(
-    source: string,
+    source: string | undefined,
     context: {
       readonly directory: string;
       readonly readSource: (relativePath: string) => string | undefined;

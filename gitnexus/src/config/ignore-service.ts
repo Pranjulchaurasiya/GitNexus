@@ -544,6 +544,7 @@ async function createPathPolicy(repoPath: string, options?: IgnoreOptions) {
         ? isHardcodedIgnoredDirectoryAtPath(repoPath, nodePath.join(repoPath, rel))
         : shouldIgnorePath(rel)),
     shouldIgnorePath,
+    userRule,
   );
   return {
     declarationCoverageChanged: declarations.coverageChanged,

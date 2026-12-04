@@ -191,13 +191,26 @@ function gatherDeclarations(
   { rule, directory, owner }: SourceRule,
   ownerIgnored: IgnoreRule,
   defaultIgnores: (relativePath: string) => boolean,
+  userIgnored: (relativePath: string, isDirectory: boolean) => boolean | undefined,
   observe: (relativePath: string) => void,
 ): SourceEvidence {
   const watched = new Set<string>();
+  // A file directly inside the declared directory (such as a directory-form
+  // owner) is default-ignored only because of that directory's name, so judge
+  // it as if it sat beside the directory. User ignore files still apply.
+  const ignoredSource = (relative: string) => {
+    const member = relative.slice(directory.length + 1);
+    if (!relative.startsWith(directory + '/') || member.includes('/'))
+      return ownerIgnored(relative, false);
+    return (
+      userIgnored(relative, false) ??
+      defaultIgnores(path.posix.join(path.posix.dirname(directory), member))
+    );
+  };
   const readSource = (relative: string) => {
     if (!isRepoRelative(relative)) return undefined;
     observe(relative);
-    if (ownerIgnored(relative, false)) return undefined;
+    if (ignoredSource(relative)) return undefined;
     try {
       const source = declarationSource(
         repoRoot,
@@ -230,12 +243,11 @@ function gatherDeclarations(
   };
   const source = readSource(owner);
   let alternatives: readonly (readonly string[])[] = [];
-  if (source !== undefined) {
-    try {
-      alternatives = rule.fileCandidates(source, { directory, readSource, exists });
-    } catch {
-      // An unavailable parser or incomplete source does not establish membership.
-    }
+  try {
+    // A missing owner file can still have an alternative spelling the rule reads.
+    alternatives = rule.fileCandidates(source, { directory, readSource, exists });
+  } catch {
+    // An unavailable parser or incomplete source does not establish membership.
   }
   return { paths: declaredPaths(directory, alternatives, defaultIgnores), watched };
 }
@@ -255,19 +267,27 @@ export function createDeclaredSourcePaths(
   rules: readonly DeclaredSourceDirectory[],
   ownerIgnored: IgnoreRule,
   defaultIgnores: (relativePath: string) => boolean,
+  userIgnored: (relativePath: string, isDirectory: boolean) => boolean | undefined,
 ) {
   const byName = new Map(rules.map((rule) => [rule.directoryName, rule]));
   const cache = new Map<string, { source: SourceRule; evidence: SourceEvidence }>();
   const dependents = new Map<string, Set<string>>();
   const gather = (source: SourceRule) => {
-    const evidence = gatherDeclarations(repoRoot, source, ownerIgnored, defaultIgnores, (path) => {
-      let owners = dependents.get(path);
-      if (!owners) {
-        owners = new Set();
-        dependents.set(path, owners);
-      }
-      owners.add(source.owner);
-    });
+    const evidence = gatherDeclarations(
+      repoRoot,
+      source,
+      ownerIgnored,
+      defaultIgnores,
+      userIgnored,
+      (path) => {
+        let owners = dependents.get(path);
+        if (!owners) {
+          owners = new Set();
+          dependents.set(path, owners);
+        }
+        owners.add(source.owner);
+      },
+    );
     cache.set(source.owner, { source, evidence });
     return evidence;
   };

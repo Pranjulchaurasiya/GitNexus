@@ -189,3 +189,85 @@ pub fn mapped_marker() -> &'static str { moved::marker() }
     expect(await scan()).not.toContain(child);
   });
 });
+
+// rustc prints 51: src/lib.rs declares `mod build;`, src/build/mod.rs owns it
+// and declares `mod part;` (#4448).
+describe('declared files in a directory-form build module', () => {
+  let repo: string;
+  const owner = 'src/build/mod.rs';
+  const child = 'src/build/part.rs';
+
+  beforeEach(async () => {
+    repo = await fs.mkdtemp(path.join(os.tmpdir(), 'gitnexus-build-dir-module-'));
+    execFileSync('git', ['init', '-q'], { cwd: repo });
+    await fs.mkdir(path.join(repo, 'src/build/cache'), { recursive: true });
+    await fs.writeFile(
+      path.join(repo, 'Cargo.toml'),
+      '[package]\nname="dir-module"\nversion="0.1.0"\nedition="2021"\n',
+    );
+    await fs.writeFile(
+      path.join(repo, 'src/lib.rs'),
+      'mod build;\npub fn probe() -> u8 { build::entry() }\n',
+    );
+    await fs.writeFile(
+      path.join(repo, owner),
+      'mod part;\npub fn entry() -> u8 { part::read() }\n',
+    );
+    await fs.writeFile(path.join(repo, child), 'pub fn read() -> u8 { 51 }\n');
+    await fs.writeFile(path.join(repo, 'src/build/output.rs'), 'pub fn value() {}');
+    await fs.writeFile(path.join(repo, 'src/build/cache/generated.rs'), 'pub fn value() {}');
+  });
+
+  afterEach(async () => {
+    await fs.rm(repo, { recursive: true, force: true });
+  });
+
+  const scanned = async () =>
+    (await walkRepositoryPaths(repo))
+      .map((entry) => entry.path)
+      .filter((file) => file.startsWith('src/build/'))
+      .sort();
+
+  it('scans and watches the owner and its declared child only', async () => {
+    expect(await scanned()).toEqual([owner, child]);
+    const ignored = await createWatchIgnorePredicate(repo);
+    expect(ignored('src/build', true)).toBe(false);
+    expect(ignored(owner)).toBe(false);
+    expect(ignored(child)).toBe(false);
+    expect(ignored('src/build/output.rs')).toBe(true);
+    expect(ignored('src/build/cache', true)).toBe(true);
+  });
+
+  it('refreshes watch coverage when the owner changes', async () => {
+    const ignored = await createWatchIgnorePredicate(repo);
+    expect(ignored(child)).toBe(false);
+    await fs.writeFile(path.join(repo, owner), 'mod output;\n');
+    expect(ignored.declarationCoverageChanged(owner)).toBe(true);
+    expect(ignored(child)).toBe(true);
+    expect(ignored('src/build/output.rs')).toBe(false);
+  });
+
+  it('requires the module declaration in the crate root', async () => {
+    await fs.writeFile(path.join(repo, 'src/lib.rs'), 'pub fn probe() -> u8 { 0 }\n');
+    expect(await scanned()).toEqual([]);
+  });
+
+  it('refuses both owners at once (E0761)', async () => {
+    await fs.writeFile(path.join(repo, 'src/build.rs'), 'mod part;\npub fn entry() -> u8 { 0 }\n');
+    expect(await scanned()).toEqual([]);
+    expect((await createWatchIgnorePredicate(repo))(child)).toBe(true);
+  });
+
+  it.each([
+    ['.gitignore', 'src/build/'],
+    ['.gitignore', 'src/build/mod.rs'],
+    ['.gitnexusignore', 'src/build/mod.rs'],
+    ['src/.gitignore', 'build/mod.rs'],
+  ])('honors %s when it excludes %s', async (control, pattern) => {
+    await fs.writeFile(path.join(repo, control), pattern + '\n');
+    const files = await scanned();
+    expect(files).not.toContain(owner);
+    expect(files).not.toContain(child);
+    expect((await createWatchIgnorePredicate(repo))(child)).toBe(true);
+  });
+});

@@ -6,8 +6,10 @@ import { parseSourceSafe } from '../../../tree-sitter/safe-parse.js';
 import type { DeclaredSourceDirectory } from '../../language-provider.js';
 import { rustModuleDeclarations } from './cargo-module-files.js';
 
-/** The conventional module src/build.rs can own source under src/build/. A
- * package-root build.rs is a separate build-script crate with another base. */
+/** A `mod build;` declared by src/lib.rs or src/main.rs is owned by either
+ * src/build.rs or src/build/mod.rs, and either can declare source under
+ * src/build/. A package-root build.rs is a separate build-script crate with
+ * another base. */
 export const rustBuildModuleDirectory: DeclaredSourceDirectory = {
   directoryName: 'build',
   ownerFile(directory) {
@@ -29,7 +31,17 @@ export const rustBuildModuleDirectory: DeclaredSourceDirectory = {
       const text = readSource(path.posix.join(parent, root));
       return text !== undefined && declarations(text).some((item) => item.name === 'build');
     });
-    if (!declared || exists(path.posix.join(directory, 'mod.rs'))) return [];
-    return declarations(source).map(({ name }) => [name + '.rs', name + '/mod.rs']);
+    if (!declared) return [];
+    const children = (text: string) =>
+      declarations(text).map(({ name }) => [name + '.rs', name + '/mod.rs']);
+    const moduleFile = path.posix.join(directory, 'mod.rs');
+    const directoryForm = exists(moduleFile);
+    // Both owners present is ambiguous (E0761); `source` is undefined when the
+    // file-form owner is missing, unreadable or ignored, so test its presence.
+    if (exists(directory + '.rs'))
+      return directoryForm || source === undefined ? [] : children(source);
+    if (!directoryForm) return [];
+    const owner = readSource(moduleFile);
+    return owner === undefined ? [] : [['mod.rs'], ...children(owner)];
   },
 };

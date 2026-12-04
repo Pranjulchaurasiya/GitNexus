@@ -1405,6 +1405,41 @@ describe.each(MODES)('Rust source inside a declared build module %s', (_label, m
   });
 });
 
+// rustc prints 51. The directory-form owner src/build/mod.rs declares its child (#4448).
+const DIRECTORY_BUILD_MODULE: Files = {
+  'Cargo.toml': `[package]
+name = "v-build-dir-module"
+version = "0.1.0"
+edition = "2021"
+`,
+  'src/build/mod.rs': `mod part;
+pub fn entry() -> u8 { part::read() }
+`,
+  'src/build/part.rs': `pub fn read() -> u8 { 51 }
+`,
+  'src/build/output.rs': `pub fn read() -> u8 { 0 }
+`,
+  'src/lib.rs': `mod build;
+pub fn probe() -> u8 { build::entry() }
+`,
+  'src/main.rs': `fn main() { println!("{}", v_build_dir_module::probe()); }
+`,
+};
+
+describe.each(MODES)('Rust source inside a directory-form build module %s', (_label, mode) => {
+  const result = useRustFixture('rust-directory-build-module', DIRECTORY_BUILD_MODULE, mode);
+
+  it('resolves calls into the owner and from the owner into its declared child', () => {
+    expect(targets(result(), 'CALLS', 'Function:src/lib.rs:probe')).toEqual([
+      'Function:src/build/mod.rs:entry',
+    ]);
+    expect(targets(result(), 'CALLS', 'Function:src/build/mod.rs:entry')).toEqual([
+      'Function:src/build/part.rs:read',
+    ]);
+    expect(result().graph.getNode('Function:src/build/output.rs:read')).toBeUndefined();
+  });
+});
+
 // A path attribute resolves beside the containing file; the conventional module
 // lives under its directory. Both modules declare a free function named marker.
 const REMAPPED_MARKER: Files = {
